@@ -124,11 +124,11 @@
       <div style="font-size:48px;margin-bottom:12px">👨‍👩‍👧</div>
       <h2>Parents Dashboard</h2>
       <p>তোমার সন্তানের Study Flow Device ID দাও<br>এবং রিয়েল-টাইম progress দেখো</p>
-      <input type="text" class="sf-input" id="loginDeviceId" placeholder="Device ID: sf_xxxxxxxxx_xxxxx">
+      <input type="text" class="sf-input" id="loginDeviceId" placeholder="Bin ID: 6xxxxxxxxxxxxxxxxxxxxxxx">
       <button class="btn-primary" id="loginBtn">📊 Dashboard দেখো →</button>
       <div class="error-msg" id="loginError" style="display:none"></div>
       <div style="font-size:11px;color:var(--text3);margin-top:12px">
-        Device ID পেতে: Extension → Settings → ☁️ Data Backup
+        Bin ID পেতে: Extension → Settings → Sync করো → ID copy করো
       </div>
     </div>
   </div>
@@ -197,7 +197,7 @@
 </div>
 
 <script>
-const FIREBASE_URL = 'https://studyflow-app-default-rtdb.firebaseio.com';
+const JSONBIN_API = 'https://api.jsonbin.io/v3';
 let currentDeviceId = null;
 let autoRefreshTimer = null;
 
@@ -220,8 +220,8 @@ document.getElementById('pwaInstallBanner')?.addEventListener('click', async () 
 // Login
 document.getElementById('loginBtn').addEventListener('click', async () => {
   const id = document.getElementById('loginDeviceId').value.trim();
-  if (!id || !id.startsWith('sf_')) {
-    showError('সঠিক Device ID দাও (sf_ দিয়ে শুরু হয়)');
+  if (!id || id.length < 10) {
+    showError('সঠিক Bin ID দাও (Extension → Settings → Sync করো → ID copy করো)');
     return;
   }
   document.getElementById('loginBtn').textContent = 'লোড হচ্ছে...';
@@ -244,11 +244,12 @@ if (saved) {
   document.getElementById('loginBtn').click();
 }
 
-async function fetchData(deviceId) {
+async function fetchData(binId) {
   try {
-    const res  = await fetch(`${FIREBASE_URL}/users/${deviceId}.json`);
+    const res = await fetch(`${JSONBIN_API}/b/${binId}/latest`);
     if (!res.ok) return null;
-    const data = await res.json();
+    const result = await res.json();
+    const data   = result.record;
     return (data && data.studentName) ? data : null;
   } catch { return null; }
 }
