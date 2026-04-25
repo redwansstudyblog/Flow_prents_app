@@ -124,11 +124,11 @@
       <div style="font-size:48px;margin-bottom:12px">👨‍👩‍👧</div>
       <h2>Parents Dashboard</h2>
       <p>তোমার সন্তানের Study Flow Device ID দাও<br>এবং রিয়েল-টাইম progress দেখো</p>
-      <input type="text" class="sf-input" id="loginDeviceId" placeholder="Bin ID: 6xxxxxxxxxxxxxxxxxxxxxxx">
+      <input type="text" class="sf-input" id="loginDeviceId" placeholder="Share Code paste করো (Extension থেকে copy করো)">
       <button class="btn-primary" id="loginBtn">📊 Dashboard দেখো →</button>
       <div class="error-msg" id="loginError" style="display:none"></div>
       <div style="font-size:11px;color:var(--text3);margin-top:12px">
-        Bin ID পেতে: Extension → Settings → Sync করো → ID copy করো
+        📱 Share Code পেতে: Extension → Settings → Share Code তৈরি করো → Copy
       </div>
     </div>
   </div>
@@ -144,7 +144,7 @@
         <div style="font-size:16px;font-weight:700;color:var(--text1)" id="studentNameDisplay">লোড হচ্ছে...</div>
         <div style="font-size:12px;color:var(--text3)" id="lastSyncDisplay">--</div>
       </div>
-      <button class="refresh-btn" id="refreshBtn">🔄 Refresh</button>
+      <button class="refresh-btn" id="refreshBtn">🔄 Code Update</button> <button class="refresh-btn" id="logoutBtn" style="margin-left:6px">🚪</button>
     </div>
 
     <!-- Today Goal -->
@@ -197,78 +197,106 @@
 </div>
 
 <script>
-const JSONBIN_API = 'https://api.jsonbin.io/v3';
-let currentDeviceId = null;
+// ══════════════════════════════════════════
+// Parents Dashboard v2.0
+// Supports: GitHub Gist (live) + Offline code
+// ══════════════════════════════════════════
+const GIST_RAW = 'https://gist.githubusercontent.com';
 let autoRefreshTimer = null;
-
-// PWA install prompt
-let deferredPrompt;
-window.addEventListener('beforeinstallprompt', e => {
-  e.preventDefault();
-  deferredPrompt = e;
-  document.getElementById('pwaInstallBanner').style.display = 'flex';
-});
-document.getElementById('pwaInstallBanner')?.addEventListener('click', async () => {
-  if (deferredPrompt) {
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    deferredPrompt = null;
-    if (outcome === 'accepted') document.getElementById('pwaInstallBanner').style.display = 'none';
-  }
-});
-
-// Login
-document.getElementById('loginBtn').addEventListener('click', async () => {
-  const id = document.getElementById('loginDeviceId').value.trim();
-  if (!id || id.length < 10) {
-    showError('সঠিক Bin ID দাও (Extension → Settings → Sync করো → ID copy করো)');
-    return;
-  }
-  document.getElementById('loginBtn').textContent = 'লোড হচ্ছে...';
-  const data = await fetchData(id);
-  if (!data) {
-    showError('Device ID ভুল বা data পাওয়া যায়নি। Extension-এ একবার Sync করো।');
-    document.getElementById('loginBtn').textContent = '📊 Dashboard দেখো →';
-    return;
-  }
-  currentDeviceId = id;
-  localStorage.setItem('sf_deviceId', id);
-  showDashboard(data);
-  startAutoRefresh();
-});
-
-// Check saved device ID
-const saved = localStorage.getItem('sf_deviceId');
-if (saved) {
-  document.getElementById('loginDeviceId').value = saved;
-  document.getElementById('loginBtn').click();
-}
-
-async function fetchData(binId) {
-  try {
-    const res = await fetch(`${JSONBIN_API}/b/${binId}/latest`);
-    if (!res.ok) return null;
-    const result = await res.json();
-    const data   = result.record;
-    return (data && data.studentName) ? data : null;
-  } catch { return null; }
-}
+let currentGistId    = null;
+let isLiveMode       = false;
 
 function localDateKey(d) {
   const dt = d || new Date();
   return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
 }
-
 function getDayMins(v) {
   if (!v) return 0;
   if (typeof v === 'number') return v;
   return v.total || 0;
 }
 
+// Try to load from Gist ID (live)
+async function fetchFromGist(gistId) {
+  try {
+    const r = await fetch(`https://api.github.com/gists/${gistId}`, {
+      headers: { 'Accept': 'application/vnd.github.v3+json' }
+    });
+    if (!r.ok) return null;
+    const gist    = await r.json();
+    const content = gist.files?.['studyflow.json']?.content;
+    if (!content) return null;
+    const data = JSON.parse(content);
+    return data?.studentName ? data : null;
+  } catch { return null; }
+}
+
+// Decode offline share code
+function decodeShareCode(code) {
+  try {
+    const json = decodeURIComponent(escape(atob(code.trim())));
+    const data = JSON.parse(json);
+    return data?.studentName ? data : null;
+  } catch { return null; }
+}
+
+// Auto-detect input: Gist ID (hex ~32 chars) or share code (base64, longer)
+async function loadData(input) {
+  input = input.trim();
+  if (!input) return null;
+
+  // Try as Gist ID first (20-40 char hex)
+  if (/^[a-f0-9]{20,40}$/i.test(input)) {
+    const data = await fetchFromGist(input);
+    if (data) { isLiveMode = true; currentGistId = input; return data; }
+  }
+
+  // Try as offline share code
+  const data = decodeShareCode(input);
+  if (data) { isLiveMode = false; return data; }
+
+  return null;
+}
+
+// Storage helpers
+function saveInput(input) { try { localStorage.setItem('sf_input', input); } catch {} }
+function loadInput()      { try { return localStorage.getItem('sf_input') || ''; } catch { return ''; } }
+
+// Login
+document.getElementById('loginBtn').addEventListener('click', async () => {
+  const input = document.getElementById('loginDeviceId').value.trim();
+  if (!input || input.length < 15) {
+    showError('Gist ID বা Share Code দাও');
+    return;
+  }
+  const btn = document.getElementById('loginBtn');
+  btn.textContent = '⏳ লোড হচ্ছে...';
+  const data = await loadData(input);
+  btn.textContent = '📊 Dashboard দেখো →';
+  if (!data) {
+    showError('Data পাওয়া যায়নি। Gist ID বা Share Code চেক করো।');
+    return;
+  }
+  saveInput(input);
+  showDashboard(data);
+  if (isLiveMode) startAutoRefresh(input);
+});
+
+document.getElementById('loginDeviceId').addEventListener('keydown', e => {
+  if (e.key === 'Enter') document.getElementById('loginBtn').click();
+});
+
+// Auto-login
+const saved = loadInput();
+if (saved) {
+  document.getElementById('loginDeviceId').value = saved;
+  document.getElementById('loginBtn').click();
+}
+
 function showDashboard(data) {
   document.getElementById('loginSection').style.display    = 'none';
   document.getElementById('dashboardSection').style.display = 'block';
-  document.getElementById('liveBadge').style.display       = 'flex';
+  document.getElementById('liveBadge').style.display       = isLiveMode ? 'flex' : 'none';
   updateDashboard(data);
 }
 
@@ -282,96 +310,85 @@ function updateDashboard(data) {
   const hrs     = Math.floor(mins / 60);
   const rem     = mins % 60;
 
-  // Name
-  document.getElementById('studentNameDisplay').textContent = `👤 ${data.studentName || '—'}`;
+  document.getElementById('studentNameDisplay').textContent = '👤 ' + (data.studentName || '—');
 
-  // Sync time
+  const syncEl = document.getElementById('lastSyncDisplay');
   if (data._syncTime) {
     const t = new Date(data._syncTime);
-    document.getElementById('lastSyncDisplay').textContent = `Last sync: ${t.toLocaleTimeString('bn-BD')}`;
+    syncEl.textContent = (isLiveMode ? '🔴 Live — ' : '📄 Code — ') + t.toLocaleString('bn-BD');
   }
 
-  // Today
   document.getElementById('todayMinsDisplay').textContent = hrs > 0 ? `${hrs}h ${rem}m` : `${mins}m`;
-  document.getElementById('goalPctDisplay').textContent   = pct + '%';
-  document.getElementById('goalPctDisplay').style.color   = pct >= 100 ? '#34d399' : pct >= 50 ? '#3b9eff' : '#fb923c';
+  const pctEl = document.getElementById('goalPctDisplay');
+  pctEl.textContent   = pct + '%';
+  pctEl.style.color   = pct >= 100 ? '#34d399' : pct >= 50 ? '#3b9eff' : '#fb923c';
 
   const bar = document.getElementById('goalBarFill');
   bar.style.width      = pct + '%';
   bar.style.background = pct >= 100 ? '#34d399' : pct >= 50 ? '#3b9eff' : '#fb923c';
 
   const hint = document.getElementById('goalHintDisplay');
-  if (pct >= 100) hint.textContent = `🏆 আজকের ${goal}m লক্ষ্য পূরণ হয়েছে! অসাধারণ!`;
-  else hint.textContent = `লক্ষ্য: ${goal}m — আর ${goal - mins}m বাকি`;
+  if (pct >= 100)      hint.textContent = `🏆 ${goal}m লক্ষ্য পূরণ!`;
+  else if (mins === 0) hint.textContent = `লক্ষ্য: ${goal} মিনিট — এখনো শুরু হয়নি`;
+  else                 hint.textContent = `আর ${goal - mins}m বাকি`;
 
-  // Streak
   document.getElementById('streakDisplay').textContent = data.streak || 0;
-  const streakMsg = (data.streak || 0) >= 7 ? `${data.streak} দিন ধারাবাহিক! 🔥` : (data.streak || 0) > 0 ? 'চালিয়ে যাও!' : 'আজ পড়া শুরু করো';
-  document.getElementById('streakMsgDisplay').textContent = streakMsg;
+  const sk = data.streak || 0;
+  document.getElementById('streakMsgDisplay').textContent =
+    sk >= 30 ? '🏆 অবিশ্বাস্য!' : sk >= 7 ? `${sk} দিন ধারাবাহিক 🔥` : sk > 0 ? 'চালিয়ে যাও!' : 'আজ পড়া শুরু করো';
 
-  // Stats
   const allDays  = Object.keys(stats).filter(k => getDayMins(stats[k]) > 0).length;
-  const totalMin = Object.values(stats).reduce((a, b) => a + getDayMins(b), 0);
+  const totalMin = Object.values(stats).reduce((a,b) => a + getDayMins(b), 0);
   document.getElementById('totalDaysDisplay').textContent = allDays;
   document.getElementById('totalHrsDisplay').textContent  = Math.floor(totalMin / 60);
   document.getElementById('totalXPDisplay').textContent   = data.totalXP || 0;
 
-  // Weekly chart
   buildWeekChart(stats);
-
-  // Subject breakdown
   buildSubjectBreakdown(dayData, data.subjectList || [], data.customSubjects || []);
 }
 
 function buildWeekChart(stats) {
-  const days = ['রবি','সোম','মঙ্গল','বুধ','বৃহ','শুক্র','শনি'];
-  const chart  = document.getElementById('weekChart');
-  const labels = document.getElementById('weekLabels');
+  const days  = ['রবি','সোম','মঙ্গল','বুধ','বৃহ','শুক্র','শনি'];
+  const chart = document.getElementById('weekChart');
+  const lbls  = document.getElementById('weekLabels');
   if (!chart) return;
-  chart.innerHTML  = '';
-  labels.innerHTML = '';
-  let maxM = 0;
-  const data = [];
+  chart.innerHTML = ''; lbls.innerHTML = '';
+  const arr = []; let maxM = 1;
   for (let i = 6; i >= 0; i--) {
     const d = new Date(); d.setDate(d.getDate() - i);
     const m = getDayMins(stats[localDateKey(d)]);
-    data.push({ m, day: days[d.getDay()] });
+    arr.push({ m, day: days[d.getDay()] });
     if (m > maxM) maxM = m;
   }
-  data.forEach(({ m, day }) => {
-    const pct = maxM > 0 ? Math.round(m / maxM * 100) : 0;
+  arr.forEach(({ m, day }) => {
+    const pct = Math.round(m / maxM * 100);
     const col = document.createElement('div'); col.className = 'wbc-col';
-    col.innerHTML = `<div class="wbc-bar" style="height:${Math.max(pct,3)}%;background:${m>=120?'#34d399':'#3b9eff'}"></div>
+    col.innerHTML = `<div class="wbc-bar" style="height:${Math.max(pct,2)}%;background:${m>=120?'#34d399':'#3b9eff'}"></div>
                      <div class="wbc-lbl">${day}</div>`;
     chart.appendChild(col);
     const lbl = document.createElement('div');
     lbl.style.cssText = 'flex:1;font-size:9px;color:#3d5a7a;text-align:center';
     lbl.textContent = m > 0 ? m+'m' : '';
-    labels.appendChild(lbl);
+    lbls.appendChild(lbl);
   });
 }
 
 function buildSubjectBreakdown(dayData, subjectList, customSubjects) {
-  const el   = document.getElementById('subjectBreakdown');
+  const el  = document.getElementById('subjectBreakdown');
   const allS = [...subjectList, ...customSubjects];
   if (!dayData || typeof dayData !== 'object') {
-    el.innerHTML = '<div style="color:#3d5a7a;font-size:12px;text-align:center;padding:12px">কোনো subject track হয়নি</div>';
-    return;
+    el.innerHTML = '<div style="color:#3d5a7a;font-size:12px;text-align:center;padding:12px">কোনো subject track হয়নি</div>'; return;
   }
   const subs = dayData.subjects || {};
   const entries = Object.entries(subs).sort(([,a],[,b]) => b-a);
-  if (entries.length === 0) {
-    el.innerHTML = '<div style="color:#3d5a7a;font-size:12px;text-align:center;padding:12px">কোনো subject track হয়নি</div>';
-    return;
-  }
+  if (!entries.length) { el.innerHTML = '<div style="color:#3d5a7a;font-size:12px;text-align:center;padding:12px">কোনো subject track হয়নি</div>'; return; }
   const max = Math.max(...Object.values(subs));
   el.innerHTML = entries.map(([id, m]) => {
-    const s   = allS.find(x => x.id === id) || { icon:'📚', label: id };
-    const pct = max > 0 ? Math.round(m/max*100) : 0;
+    const s = allS.find(x => x.id === id) || { icon:'📚', label: id };
     return `<div class="subject-row">
       <span class="subj-icon">${s.icon||'📚'}</span>
       <span class="subj-name">${s.label||id}</span>
-      <div class="subj-bar-bg"><div class="subj-bar" style="width:${pct}%"></div></div>
+      <div class="subj-bar-bg"><div class="subj-bar" style="width:${Math.round(m/max*100)}%"></div></div>
       <span class="subj-mins">${m}m</span>
     </div>`;
   }).join('');
@@ -383,23 +400,39 @@ function showError(msg) {
   el.textContent   = '❌ ' + msg;
 }
 
-function startAutoRefresh() {
+function startAutoRefresh(input) {
   if (autoRefreshTimer) clearInterval(autoRefreshTimer);
   autoRefreshTimer = setInterval(async () => {
-    if (!currentDeviceId) return;
-    const data = await fetchData(currentDeviceId);
-    if (data) updateDashboard(data);
-    document.getElementById('autoRefreshStatus').textContent = 'শেষ update: ' + new Date().toLocaleTimeString('bn-BD');
+    const data = await loadData(input);
+    if (data) {
+      updateDashboard(data);
+      document.getElementById('autoRefreshStatus').textContent =
+        '🔴 Auto-refresh চালু — শেষ update: ' + new Date().toLocaleTimeString('bn-BD');
+    }
   }, 30000);
 }
 
 document.getElementById('refreshBtn')?.addEventListener('click', async () => {
-  if (!currentDeviceId) return;
+  const input = loadInput();
+  if (!input) return;
   document.getElementById('refreshBtn').textContent = '⏳';
-  const data = await fetchData(currentDeviceId);
+  const data = await loadData(input);
   if (data) updateDashboard(data);
   document.getElementById('refreshBtn').textContent = '🔄 Refresh';
 });
+
+document.getElementById('logoutBtn')?.addEventListener('click', () => {
+  try { localStorage.removeItem('sf_input'); } catch {}
+  if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+  document.getElementById('loginSection').style.display    = 'block';
+  document.getElementById('dashboardSection').style.display = 'none';
+  document.getElementById('liveBadge').style.display       = 'none';
+  document.getElementById('loginDeviceId').value           = '';
+});
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
 </script>
 
 <script>
